@@ -42,6 +42,7 @@ Example: `feat: Add approval voting`
 
 - [ ] You have signed the [CLA](CLA.md).
 - [ ] `pytest` passes locally (install dev dependencies with `pip install -r requirements-dev.txt`).
+      The **CI** check runs the same tests on your pull request and must be green before it is merged.
 - [ ] New logic has tests (voting systems go in `tests/services/test_<system>_tally.py`).
 - [ ] If you changed a model, generate a migration with
       `flask --app app db migrate -m "describe change"`, review the generated file, and commit it.
