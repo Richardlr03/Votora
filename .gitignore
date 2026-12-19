@@ -17,6 +17,7 @@ app.db
 # Environment / secrets
 .env
 .env.*
+!.env.example
 
 # Testing & coverage
 .pytest_cache/
