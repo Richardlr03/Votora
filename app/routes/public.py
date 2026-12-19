@@ -35,6 +35,17 @@ PUBLIC_SITEMAP_ENDPOINTS = (
 
 JOIN_QR_FORM_SESSION_KEY = "join_qr_form"
 
+# RFC 9116 security.txt. Renew "Expires" before it passes (keep it under a year ahead);
+# tests/routes/test_security_txt.py fails once it has expired.
+SECURITY_TXT_LINES = (
+    "Contact: https://github.com/Richardlr03/Voting-Platform/security/advisories/new",
+    "Contact: mailto:security@votora.me",
+    "Expires: 2027-12-01T00:00:00Z",
+    "Policy: https://github.com/Richardlr03/Voting-Platform/blob/main/SECURITY.md",
+    "Preferred-Languages: en",
+    "Canonical: https://www.votora.me/.well-known/security.txt",
+)
+
 
 def _normalize_join_name(name):
     return " ".join((name or "").split()).casefold()
@@ -101,6 +112,13 @@ def register_public_routes(app):
             f"Sitemap: {sitemap_url}",
         ]
         return Response("\n".join(lines) + "\n", mimetype="text/plain")
+
+    @app.route("/.well-known/security.txt")
+    def security_txt():
+        return Response(
+            "\n".join(SECURITY_TXT_LINES) + "\n",
+            mimetype="text/plain",
+        )
 
     @app.route("/sitemap.xml")
     def sitemap_xml():
