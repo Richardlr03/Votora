@@ -38,10 +38,10 @@ JOIN_QR_FORM_SESSION_KEY = "join_qr_form"
 # RFC 9116 security.txt. Renew "Expires" before it passes (keep it under a year ahead);
 # tests/routes/test_security_txt.py fails once it has expired.
 SECURITY_TXT_LINES = (
-    "Contact: https://github.com/Richardlr03/Voting-Platform/security/advisories/new",
+    "Contact: https://github.com/Richardlr03/Votora/security/advisories/new",
     "Contact: mailto:security@votora.me",
     "Expires: 2027-12-01T00:00:00Z",
-    "Policy: https://github.com/Richardlr03/Voting-Platform/blob/main/SECURITY.md",
+    "Policy: https://github.com/Richardlr03/Votora/blob/main/SECURITY.md",
     "Preferred-Languages: en",
     "Canonical: https://www.votora.me/.well-known/security.txt",
 )

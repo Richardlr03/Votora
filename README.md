@@ -93,8 +93,8 @@ flowchart LR
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/Richardlr03/Voting-Platform.git
-cd Voting-Platform
+git clone https://github.com/Richardlr03/Votora.git
+cd Votora
 
 # 2. Create and activate a virtual environment
 python -m venv venv
@@ -294,7 +294,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide.
 
 Found a vulnerability? **Please don't open a public issue.** Report it privately, as described in the
 [Security Policy](SECURITY.md), through GitHub's
-[Report a vulnerability](https://github.com/Richardlr03/Voting-Platform/security/advisories/new)
+[Report a vulnerability](https://github.com/Richardlr03/Votora/security/advisories/new)
 form or by emailing [security@votora.me](mailto:security@votora.me).
 
 ---

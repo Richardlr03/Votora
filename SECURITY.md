@@ -14,7 +14,7 @@ Only the version running at <https://www.votora.me/> (the latest code on `main`)
 Report them privately in one of these ways:
 
 1. **GitHub (preferred):** use
-   [Report a vulnerability](https://github.com/Richardlr03/Voting-Platform/security/advisories/new)
+   [Report a vulnerability](https://github.com/Richardlr03/Votora/security/advisories/new)
    on the repository's Security tab.
 2. **Email:** [security@votora.me](mailto:security@votora.me)
 
