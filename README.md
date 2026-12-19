@@ -76,7 +76,7 @@ flowchart LR
 | Frontend | Bootstrap 5.3, Bootstrap Icons, vanilla JS (`static/js/main.js`) |
 | QR codes | `api.qrserver.com` (external image API) |
 | Production server | Gunicorn, deployed on Render (`render.yaml`) |
-| Testing | pytest |
+| Testing / CI | pytest, GitHub Actions |
 
 ---
 
@@ -261,7 +261,9 @@ pytest
 ├── static/                  # CSS, JS, logo and favicon
 ├── templates/               # Jinja2 templates (admin/, voter/, staff/, login_signup/, ...)
 ├── tests/                   # pytest suite (models/, routes/, services/)
-├── .github/workflows/cla.yml # CLA Assistant bot that collects CLA signatures on pull requests
+├── .github/workflows/
+│   ├── ci.yml               # Runs the test suite on pull requests and pushes to dev/main
+│   └── cla.yml              # CLA Assistant bot that collects CLA signatures on pull requests
 ├── .env.example             # Template for your local .env
 ├── CONTRIBUTING.md          # Contribution guide (branching, commits, PR checklist)
 ├── CLA.md                   # Contributor License Agreement
