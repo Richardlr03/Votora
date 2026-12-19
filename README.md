@@ -219,7 +219,7 @@ Staff then log in at `/login` and open `/staff`.
 
 | Area | Routes |
 |---|---|
-| Public | `/`, `/why-votora`, `/voting-systems`, `/support`, `/privacy-policy`, `/terms-and-conditions` |
+| Public | `/`, `/why-votora`, `/voting-systems`, `/support`, `/privacy-policy`, `/terms-and-conditions`, `/.well-known/security.txt` |
 | Auth | `/signup`, `/login`, `/logout`, `/forgot-password`, `/reset-password/<token>` |
 | Voter | `/join`, `/join/meeting/<token>`, `/vote/<code>`, `/vote/<code>/motion/<id>`, `/voter-logout` |
 | Host | `/admin/meetings`, `/admin/meetings/<id>`, `/admin/meetings/<id>/motions/new`, `/admin/meetings/<id>/voters/new`, `/admin/meetings/<id>/results`, `/admin/meetings/<id>/votes`, `/admin/support-reply` |
@@ -227,10 +227,10 @@ Staff then log in at `/login` and open `/staff`.
 
 ### Run the tests
 
-The tests use a temporary SQLite database and refuse to run against any other database. `pytest` is not listed in `requirements.txt`, so install it first:
+The tests use a temporary SQLite database and refuse to run against any other database. Install the dev dependencies (the app's requirements plus `pytest`), then run:
 
 ```bash
-pip install pytest
+pip install -r requirements-dev.txt
 pytest
 ```
 
@@ -261,15 +261,18 @@ pytest
 ├── static/                  # CSS, JS, logo and favicon
 ├── templates/               # Jinja2 templates (admin/, voter/, staff/, login_signup/, ...)
 ├── tests/                   # pytest suite (models/, routes/, services/)
+├── .github/workflows/cla.yml # CLA Assistant bot that collects CLA signatures on pull requests
 ├── .env.example             # Template for your local .env
 ├── CONTRIBUTING.md          # Contribution guide (branching, commits, PR checklist)
 ├── CLA.md                   # Contributor License Agreement
 ├── LICENSE.md               # Functional Source License 1.1 (ALv2 future license)
+├── SECURITY.md              # How to report security vulnerabilities privately
 ├── create_db.py             # Create all tables without migrations (local use)
 ├── run.py                   # Dev entry point
 ├── wsgi.py                  # WSGI entry point
 ├── render.yaml              # Render deployment config
 ├── requirements.txt
+├── requirements-dev.txt     # requirements.txt + test tools (pytest)
 └── pytest.ini
 ```
 
@@ -284,6 +287,15 @@ Contributions are welcome! In short:
 - Sign the [Contributor License Agreement](CLA.md) on your first pull request.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide.
+
+---
+
+## Security
+
+Found a vulnerability? **Please don't open a public issue.** Report it privately, as described in the
+[Security Policy](SECURITY.md), through GitHub's
+[Report a vulnerability](https://github.com/Richardlr03/Voting-Platform/security/advisories/new)
+form or by emailing [security@votora.me](mailto:security@votora.me).
 
 ---
 
