@@ -262,6 +262,9 @@ pytest
 ├── templates/               # Jinja2 templates (admin/, voter/, staff/, login_signup/, ...)
 ├── tests/                   # pytest suite (models/, routes/, services/)
 ├── .env.example             # Template for your local .env
+├── CONTRIBUTING.md          # Contribution guide (branching, commits, PR checklist)
+├── CLA.md                   # Contributor License Agreement
+├── LICENSE.md               # Functional Source License 1.1 (ALv2 future license)
 ├── create_db.py             # Create all tables without migrations (local use)
 ├── run.py                   # Dev entry point
 ├── wsgi.py                  # WSGI entry point
@@ -274,17 +277,23 @@ pytest
 
 ## Contributing
 
-Commit message prefixes used in this repo:
+Contributions are welcome! In short:
 
-1. `feat`: implementing new features
-2. `update`: updating or modifying an existing feature
-3. `update UI`: changing the UI
-4. `bug fix`: fixing bugs
+- Branch from `dev` and open pull requests into **`dev`**, never `main`. The maintainer reviews every pull request.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat: …`, `fix: …`, `docs: …`).
+- Sign the [Contributor License Agreement](CLA.md) on your first pull request.
 
-[TODO: add contribution guidelines, such as branching and PR review]
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide.
 
 ---
 
 ## License
 
-[TODO: no LICENSE file exists yet. Choose a license (e.g. MIT) and add a `LICENSE` file.]
+Votora is released under the **[Functional Source License, Version 1.1, ALv2 Future License](LICENSE.md)** (FSL-1.1-ALv2).
+
+- You may use, change and redistribute the code for any purpose **except a Competing Use**:
+  offering it to others as a commercial product or service that competes with Votora.
+- Internal use, non-commercial education and non-commercial research are explicitly allowed.
+- Each version becomes available under the **Apache License 2.0** two years after it is released.
+
+Copyright © 2026 Li Zhang Tam. "Votora" and the Votora logo are not licensed for use under the FSL.
