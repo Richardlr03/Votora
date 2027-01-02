@@ -1,3 +1,6 @@
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
 from app.models import (
     ApprovalBallot,
     ApprovalVote,
@@ -393,7 +396,10 @@ def test_vote_motion_handles_concurrent_integrity_error(client, db_session, monk
     db_session.add_all([yes_option, no_option])
     db_session.commit()
 
-    monkeypatch.setattr("app.routes.public.commit_session", _failed_commit)
+    def rejected_commit(session):
+        raise IntegrityError("COMMIT", {}, Exception("simulated conflict"))
+
+    monkeypatch.setattr(Session, "commit", rejected_commit)
 
     response = client.post(
         f"/vote/{voter.code}/motion/{motion.id}",
@@ -402,6 +408,11 @@ def test_vote_motion_handles_concurrent_integrity_error(client, db_session, monk
 
     assert response.status_code == 302
     assert response.headers["Location"].endswith(f"/vote/{voter.code}")
+    assert YesNoVote.query.count() == 0
+
+    page = client.get(response.headers["Location"]).get_data(as_text=True)
+    assert "Your vote was not saved" in page
+    assert "has been recorded" not in page
 
 
 def test_yes_no_vote_upsert_last_choice_wins(client, db_session):

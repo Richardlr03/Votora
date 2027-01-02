@@ -36,6 +36,17 @@ function lockFormForSubmit(form, loadingText) {
   return true;
 }
 
+// The Back button can bring back a page from the browser's memory exactly as it was left.
+// Load a fresh copy when that would mislead: a list that still says "Vote" for a motion the
+// voter has voted on, or a form that was sent and is stuck on "Submitting…".
+window.addEventListener("pageshow", function (event) {
+  const isOutdated = document.querySelector('[data-vp-refresh-on-back], [data-vp-submit-locked="true"]');
+  if (event.persisted && isOutdated) {
+    // Not reload(), which can ask to send the form again.
+    window.location.replace(window.location.pathname + window.location.search);
+  }
+});
+
 // Auto-dismiss Bootstrap alerts after 3 seconds
 document.addEventListener('DOMContentLoaded', function () {
   document.querySelectorAll("[data-vp-lock-on-submit]").forEach(function (form) {

@@ -1,4 +1,4 @@
-from flask import flash, jsonify, redirect, request, url_for
+from flask import abort, flash, jsonify, redirect, request, url_for
 from flask_login import login_required
 
 from app.extensions import db
@@ -16,6 +16,7 @@ from app.models import (
     YesNoVote,
 )
 from app.routes.admin_common import ensure_meeting_owner
+from app.services.voting.ballots import MOTION_LOCKED_MESSAGE, locked_motion_ids
 
 
 MOTION_TYPES = ("YES_NO", "FPTP", "PREFERENCE", "SCORE", "CUMULATIVE", "APPROVAL")
@@ -187,6 +188,17 @@ def register_admin_motion_routes(app):
     def update_motion(motion_id):
         motion = Motion.query.get_or_404(motion_id)
         ensure_meeting_owner(motion.meeting)
+
+        # Hold the motion until this edit is saved, so that it cannot be opened between
+        # the check and the edit. The rollback starts a new transaction, so that the
+        # check sees the motion as it is now.
+        db.session.rollback()
+        motion = db.session.get(Motion, motion_id, with_for_update=True)
+        if motion is None:
+            abort(404)
+        if locked_motion_ids(db.session, [motion]):
+            return jsonify({"error": MOTION_LOCKED_MESSAGE}), 409
+
         old_type = motion.type
         new_type = request.form.get("type")
         if new_type not in MOTION_TYPES:
@@ -245,52 +257,8 @@ def register_admin_motion_routes(app):
         else:
             motion.budget_points = None
 
-        new_status = request.form.get("status")
-        if new_status:
-            allowed_statuses = {
-                "DRAFT",
-                "PENDING",
-                "OPEN",
-                "CLOSED",
-                "APPROVED",
-                "REJECTED",
-                "PASSED",
-                "FAILED",
-            }
-            if new_status not in allowed_statuses:
-                return jsonify({"error": "Invalid status value"}), 400
-            motion.status = new_status
-
         candidate_types = {"FPTP", "PREFERENCE", "SCORE", "CUMULATIVE", "APPROVAL"}
         if motion.type in candidate_types or old_type != motion.type:
-            try:
-                YesNoVote.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                CandidateVote.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                PreferenceVote.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                PreferenceBallot.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                ScoreVote.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                CumulativeVote.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                ApprovalVote.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-                ApprovalBallot.query.filter_by(motion_id=motion.id).delete(
-                    synchronize_session=False
-                )
-            except Exception:
-                pass
-
             Option.query.filter_by(motion_id=motion.id).delete(synchronize_session=False)
 
             if motion.type == "YES_NO":
@@ -354,13 +322,19 @@ def register_admin_motion_routes(app):
         motion = Motion.query.get_or_404(motion_id)
         ensure_meeting_owner(motion.meeting)
         new_status = request.form.get("status", "").upper()
-        allowed_statuses = {"DRAFT", "OPEN", "CLOSED"}
+        # Opening is final: an opened motion can be closed and reopened, but never goes
+        # back to Draft, where it could be edited.
+        allowed_statuses = (
+            {"DRAFT", "OPEN"} if motion.status == "DRAFT" else {"OPEN", "CLOSED"}
+        )
 
-        if new_status in allowed_statuses:
+        if new_status not in allowed_statuses:
+            flash("Invalid status selection.", "danger")
+        elif new_status == "OPEN" and not motion.options:
+            flash("Add candidates before opening this motion.", "danger")
+        else:
             motion.status = new_status
             db.session.commit()
             flash(f"Status updated to {new_status}", "success")
-        else:
-            flash("Invalid status selection.", "danger")
 
         return redirect(url_for("meeting_detail", meeting_id=motion.meeting_id))

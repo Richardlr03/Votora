@@ -1,24 +1,17 @@
 from flask import Response, current_app, flash, redirect, render_template, request, send_from_directory, session, url_for
 
 from app.extensions import db
-from app.models import (
-    ApprovalBallot,
-    ApprovalVote,
-    CandidateVote,
-    CumulativeVote,
-    Meeting,
-    Motion,
-    PreferenceBallot,
-    PreferenceVote,
-    ScoreVote,
-    Voter,
-    YesNoVote,
-)
+from app.models import ApprovalBallot, Meeting, Motion, Voter
 from app.services.db_integrity import commit_session
 from app.services.security import generate_voter_code
 from app.services.support_email import is_valid_email, send_feedback_report
-from app.services.voting.simple_vote import upsert_single_option_vote
-from app.services.voting.approval import validate_approval_ballot
+from app.services.voting.ballots import (
+    BallotError,
+    BallotInvalid,
+    BallotOutdated,
+    ballot_version,
+    submit_ballot,
+)
 
 PUBLIC_SITEMAP_ENDPOINTS = (
     "index",
@@ -53,6 +46,14 @@ def _normalize_join_name(name):
 
 def _voter_name_matches(voter, submitted_name):
     return _normalize_join_name(voter.name) == _normalize_join_name(submitted_name)
+
+
+def _typed_numbers(motion, field):
+    """What the voter typed for each option, to show again when a ballot is rejected."""
+    return {
+        option.id: request.form.get(f"opt_{option.id}_{field}", "")
+        for option in motion.options
+    }
 
 
 def _login_voter(voter, welcome_back=False):
@@ -394,7 +395,47 @@ def register_public_routes(app):
         meeting = voter.meeting
         if not meeting or meeting.status != "active":
             return render_template("voter/vote_motion.html", invalid=True, voter=None, meeting=None, motion=None, simple_vote=None, preference_ranks=None, score_values=None)
-        motion = Motion.query.filter_by(id=motion_id, meeting_id=meeting.id).first_or_404()
+        motion = Motion.query.filter_by(id=motion_id, meeting_id=meeting.id).first()
+        if motion is None:
+            message = "This motion is no longer available."
+            if request.method == "POST":
+                message += " Your vote was not saved."
+            flash(message, "danger")
+            return redirect(url_for("voter_dashboard", code=code))
+
+        if request.method == "POST":
+            try:
+                submit_ballot(db.session, voter.id, motion.id, request.form)
+            except BallotInvalid as exc:
+                flash(str(exc), "danger")
+                return (
+                    render_template(
+                        "voter/vote_motion.html",
+                        invalid=False,
+                        voter=voter,
+                        meeting=meeting,
+                        motion=motion,
+                        ballot_version=ballot_version(motion),
+                        simple_vote=None,
+                        preference_ranks=_typed_numbers(motion, "rank"),
+                        score_values=_typed_numbers(motion, "score"),
+                        cumulative_values=_typed_numbers(motion, "points"),
+                        approval_option_ids=request.form.getlist(
+                            "approval_options", type=int
+                        ),
+                        approval_none_above=request.form.get("approval_none") == "1",
+                    ),
+                    400,
+                )
+            except BallotOutdated as exc:
+                flash(str(exc), "warning")
+                return redirect(url_for("vote_motion", code=code, motion_id=motion_id))
+            except BallotError as exc:
+                flash(str(exc), "danger")
+                return redirect(url_for("voter_dashboard", code=code))
+
+            flash("Your vote for this motion has been recorded.", "success")
+            return redirect(url_for("voter_dashboard", code=code))
 
         simple_vote = None
         preference_ranks = {}
@@ -441,242 +482,13 @@ def register_public_routes(app):
                 None,
             )
 
-        if request.method == "POST":
-            if motion.status != "OPEN":
-                flash("This poll is closed and can no longer be edited.", "danger")
-                return redirect(url_for("voter_dashboard", code=voter.code))
-            if motion.type == "PREFERENCE":
-                ballot = PreferenceBallot.query.filter_by(
-                    voter_id=voter.id, motion_id=motion.id
-                ).first()
-                if ballot is None:
-                    db.session.add(
-                        PreferenceBallot(voter_id=voter.id, motion_id=motion.id)
-                    )
-                else:
-                    ballot.status = "active"
-
-                existing_pref_votes = PreferenceVote.query.filter_by(
-                    voter_id=voter.id, motion_id=motion.id
-                ).all()
-                for existing in existing_pref_votes:
-                    db.session.delete(existing)
-
-                ranks = []
-                for option in motion.options:
-                    value = request.form.get(f"opt_{option.id}_rank")
-                    if not value:
-                        continue
-                    try:
-                        rank = int(value)
-                    except ValueError:
-                        continue
-                    if rank <= 0:
-                        continue
-                    ranks.append((rank, option.id))
-
-                for rank, option_id in ranks:
-                    db.session.add(
-                        PreferenceVote(
-                            voter_id=voter.id,
-                            motion_id=motion.id,
-                            option_id=option_id,
-                            preference_rank=rank,
-                        )
-                    )
-            elif motion.type == "SCORE":
-                existing_score_votes = ScoreVote.query.filter_by(
-                    voter_id=voter.id, motion_id=motion.id
-                ).all()
-                for existing in existing_score_votes:
-                    db.session.delete(existing)
-
-                for option in motion.options:
-                    value = request.form.get(f"opt_{option.id}_score")
-                    if value is None or value == "":
-                        continue
-                    try:
-                        score_value = round(float(value), 1)
-                    except ValueError:
-                        continue
-                    if score_value < 0:
-                        continue
-                    if motion.score_max is not None and score_value > motion.score_max:
-                        score_value = float(motion.score_max)
-
-                    db.session.add(
-                        ScoreVote(
-                            voter_id=voter.id,
-                            motion_id=motion.id,
-                            option_id=option.id,
-                            score=score_value,
-                        )
-                    )
-            elif motion.type == "CUMULATIVE":
-                existing_votes = CumulativeVote.query.filter_by(
-                    voter_id=voter.id, motion_id=motion.id
-                ).all()
-                for existing in existing_votes:
-                    db.session.delete(existing)
-
-                budget = motion.budget_points
-                if budget is None:
-                    flash("Budget is not set for this motion.", "danger")
-                    return render_template(
-                        "voter/vote_motion.html",
-                        invalid=False,
-                        voter=voter,
-                        meeting=meeting,
-                        motion=motion,
-                        simple_vote=simple_vote,
-                        preference_ranks=preference_ranks,
-                        score_values=score_values,
-                        cumulative_values=cumulative_values,
-                    )
-
-                total_points = 0.0
-                cumulative_values = {}
-                for option in motion.options:
-                    raw_value = request.form.get(f"opt_{option.id}_points")
-                    if raw_value is None or raw_value == "":
-                        points_value = 0.0
-                    else:
-                        try:
-                            points_value = float(raw_value)
-                        except ValueError:
-                            points_value = 0.0
-                    if points_value < 0:
-                        flash("Points cannot be negative.", "danger")
-                        cumulative_values[option.id] = points_value
-                        return render_template(
-                            "voter/vote_motion.html",
-                            invalid=False,
-                            voter=voter,
-                            meeting=meeting,
-                            motion=motion,
-                            simple_vote=simple_vote,
-                            preference_ranks=preference_ranks,
-                            score_values=score_values,
-                            cumulative_values=cumulative_values,
-                        )
-
-                    total_points += points_value
-                    cumulative_values[option.id] = points_value
-
-                if abs(total_points - float(budget)) > 1e-6:
-                    flash(
-                        f"You must allocate exactly {budget} points.\nCurrent total: {total_points}.",
-                        "danger",
-                    )
-                    return render_template(
-                        "voter/vote_motion.html",
-                        invalid=False,
-                        voter=voter,
-                        meeting=meeting,
-                        motion=motion,
-                        simple_vote=simple_vote,
-                        preference_ranks=preference_ranks,
-                        score_values=score_values,
-                        cumulative_values=cumulative_values,
-                    )
-
-                for option in motion.options:
-                    points_value = cumulative_values.get(option.id, 0.0)
-                    db.session.add(
-                        CumulativeVote(
-                            voter_id=voter.id,
-                            motion_id=motion.id,
-                            option_id=option.id,
-                            points=points_value,
-                        )
-                    )
-            elif motion.type == "APPROVAL":
-                raw_option_ids = request.form.getlist("approval_options")
-                try:
-                    submitted_option_ids = [int(value) for value in raw_option_ids]
-                except ValueError:
-                    submitted_option_ids = [-1]
-                none_above = request.form.get("approval_none") == "1"
-                try:
-                    validate_approval_ballot(
-                        submitted_option_ids,
-                        none_above,
-                        {option.id for option in motion.options},
-                    )
-                except ValueError as exc:
-                    approval_option_ids = set(submitted_option_ids)
-                    approval_none_above = none_above
-                    flash(str(exc), "danger")
-                    return (
-                        render_template(
-                            "voter/vote_motion.html",
-                            invalid=False,
-                            voter=voter,
-                            meeting=meeting,
-                            motion=motion,
-                            simple_vote=simple_vote,
-                            preference_ranks=preference_ranks,
-                            score_values=score_values,
-                            cumulative_values=cumulative_values,
-                            approval_option_ids=approval_option_ids,
-                            approval_none_above=approval_none_above,
-                        ),
-                        400,
-                    )
-
-                ballot = ApprovalBallot.query.filter_by(
-                    voter_id=voter.id, motion_id=motion.id
-                ).first()
-                if ballot is None:
-                    ballot = ApprovalBallot(
-                        voter_id=voter.id,
-                        motion_id=motion.id,
-                        none_above=none_above,
-                    )
-                    db.session.add(ballot)
-                else:
-                    ballot.none_above = none_above
-                    ballot.status = "active"
-
-                ApprovalVote.query.filter_by(
-                    voter_id=voter.id, motion_id=motion.id
-                ).delete(synchronize_session=False)
-                for option_id in submitted_option_ids:
-                    db.session.add(
-                        ApprovalVote(
-                            voter_id=voter.id,
-                            motion_id=motion.id,
-                            option_id=option_id,
-                        )
-                    )
-            else:
-                selected_option_id = request.form.get("option")
-                if selected_option_id:
-                    try:
-                        option_id_int = int(selected_option_id)
-                    except ValueError:
-                        option_id_int = None
-
-                    if option_id_int is not None:
-                        vote_model = CandidateVote if motion.type == "FPTP" else YesNoVote
-                        upsert_single_option_vote(
-                            db.session,
-                            vote_model,
-                            voter.id,
-                            motion.id,
-                            option_id_int,
-                        )
-
-            commit_session(db.session)
-            flash("Your vote for this motion has been recorded.", "success")
-            return redirect(url_for("voter_dashboard", code=voter.code))
-
         return render_template(
             "voter/vote_motion.html",
             invalid=False,
             voter=voter,
             meeting=meeting,
             motion=motion,
+            ballot_version=ballot_version(motion),
             simple_vote=simple_vote,
             preference_ranks=preference_ranks,
             score_values=score_values,
