@@ -108,6 +108,7 @@
                                 data-motion-title="{{ motion.title }}"
                                 data-motion-type="{{ motion.type }}"
                                 data-motion-status="{{ motion.status }}"
+                                data-motion-has-votes="{{ 'true' if motion.id in voted_motion_ids else 'false' }}"
                                 data-motion-winners="{{ motion.num_winners or '' }}"
                                 data-motion-threshold="{{ motion.approved_threshold_pct if motion.approved_threshold_pct is not none else '' }}"
                                 data-motion-approval-threshold-type="{{ motion.approval_threshold_type or '' }}"
@@ -338,6 +339,7 @@
                                 data-motion-title="{{ motion.title }}"
                                 data-motion-type="{{ motion.type }}"
                                 data-motion-status="{{ motion.status }}"
+                                data-motion-has-votes="{{ 'true' if motion.id in voted_motion_ids else 'false' }}"
                                 data-motion-winners="{{ motion.num_winners or '' }}"
                                 data-motion-threshold="{{ motion.approved_threshold_pct if motion.approved_threshold_pct is not none else '' }}"
                                 data-motion-approval-threshold-type="{{ motion.approval_threshold_type or '' }}"
@@ -807,7 +809,11 @@
         </div>
         <form id="editMotionForm" method="POST">
           <div class="modal-body p-3 p-md-4">
-            <div class="alert alert-danger d-none" id="editMotionError"></div>
+            <p class="border rounded-3 bg-light small p-3 d-none" id="editMotionLockedNote">
+              <i class="bi bi-lock me-1"></i>
+              Voting has started, so the type, candidates, max score and budget are locked
+              to protect the votes already cast. To change them, add a new motion instead.
+            </p>
 
             <div class="mb-3">
               <label for="editMotionTitle" class="form-label">Motion Title</label>
@@ -1366,6 +1372,9 @@
       const editScoreMaxInput = document.getElementById("editMotionScoreMax");
       const editBudgetPointsGroup = document.getElementById("editBudgetPointsGroup");
       const editBudgetPointsInput = document.getElementById("editMotionBudgetPoints");
+      const editLockedNote = document.getElementById("editMotionLockedNote");
+      // True once somebody has voted: changing the ballot would invalidate their vote.
+      let editBallotLocked = false;
 
       const deleteMotionModal = new bootstrap.Modal(document.getElementById('deleteMotionModal'));
       let currentMotionId = null;
@@ -1376,8 +1385,9 @@
 
         editCandidatesGroup.style.display = needsCandidates ? "block" : "none";
         
-        editOptionsText.disabled = !needsCandidates;
-        editOptionsText.classList.toggle("bg-light", !needsCandidates);
+        editTypeSelect.disabled = editBallotLocked;
+        editOptionsText.disabled = !needsCandidates || editBallotLocked;
+        editOptionsText.classList.toggle("bg-light", editOptionsText.disabled);
         editWinnersGroup.style.display = (t === "PREFERENCE") ? "block" : "none";
         editThresholdGroup.style.display = (t === "YES_NO") ? "block" : "none";
         editThresholdInput.disabled = t !== "YES_NO";
@@ -1390,9 +1400,9 @@
         editApprovalThresholdValue.step = approvalUsesPercentage ? "0.1" : "1";
         editApprovalThresholdValue.max = approvalUsesPercentage ? "100" : "";
         editScoreMaxGroup.style.display = (t === "SCORE") ? "block" : "none";
-        editScoreMaxInput.disabled = t !== "SCORE";
+        editScoreMaxInput.disabled = t !== "SCORE" || editBallotLocked;
         editBudgetPointsGroup.style.display = (t === "CUMULATIVE") ? "block" : "none";
-        editBudgetPointsInput.disabled = t !== "CUMULATIVE";
+        editBudgetPointsInput.disabled = t !== "CUMULATIVE" || editBallotLocked;
 
         if (t !== "YES_NO") {
           editThresholdInput.value = "";
@@ -1438,6 +1448,8 @@
           editApprovalBasis.value = btn.dataset.motionApprovalBasis || "ballots_cast";
           editScoreMaxInput.value = btn.dataset.motionScoreMax || "10";
           editBudgetPointsInput.value = btn.dataset.motionBudget || "10";
+          editBallotLocked = btn.dataset.motionHasVotes === "true";
+          editLockedNote.classList.toggle("d-none", !editBallotLocked);
           
           updateEditVisibility();
           editMotionModal.show();
@@ -1456,8 +1468,17 @@
             body: formData,
             headers: { "X-Requested-With": "XMLHttpRequest" }
           });
-          if (response.ok) window.location.reload();
-          else alert("Failed to update motion title.");
+          if (response.ok) {
+            window.location.reload();
+            return;
+          }
+
+          let message = "Failed to update motion.";
+          try {
+            const data = await response.json();
+            if (data && data.error) message = data.error;
+          } catch (err) { /* ignore parse errors */ }
+          showFlashModal("danger", message);
         } catch (err) { console.error(err); }
       });
 
