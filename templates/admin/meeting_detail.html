@@ -102,13 +102,19 @@
                             title="Update Status">
                             <i class="bi bi-arrow-repeat"></i>
                         </button>
+                        {% if motion.id in locked_motion_ids %}
+                        <button type="button"
+                                class="btn btn-sm btn-outline-secondary locked-motion-btn"
+                                title="Editing is locked">
+                          <i class="bi bi-lock"></i>
+                        </button>
+                        {% else %}
                         <button type="button"
                                 class="btn btn-sm btn-outline-secondary edit-motion-btn"
                                 data-motion-id="{{ motion.id }}"
                                 data-motion-title="{{ motion.title }}"
                                 data-motion-type="{{ motion.type }}"
                                 data-motion-status="{{ motion.status }}"
-                                data-motion-has-votes="{{ 'true' if motion.id in voted_motion_ids else 'false' }}"
                                 data-motion-winners="{{ motion.num_winners or '' }}"
                                 data-motion-threshold="{{ motion.approved_threshold_pct if motion.approved_threshold_pct is not none else '' }}"
                                 data-motion-approval-threshold-type="{{ motion.approval_threshold_type or '' }}"
@@ -120,6 +126,7 @@
                                 title="Edit Motion">
                           <i class="bi bi-pencil"></i>
                         </button>
+                        {% endif %}
                         <button type="button"
                                 class="btn btn-sm btn-outline-danger delete-motion-btn"
                                 data-motion-id="{{ motion.id }}"
@@ -333,13 +340,19 @@
                             title="Update Status">
                             <i class="bi bi-arrow-repeat"></i>
                         </button>
+                        {% if motion.id in locked_motion_ids %}
+                        <button type="button"
+                                class="btn btn-sm btn-outline-secondary locked-motion-btn"
+                                title="Editing is locked">
+                          <i class="bi bi-lock"></i>
+                        </button>
+                        {% else %}
                         <button type="button" 
                                 class="btn btn-sm btn-outline-secondary edit-motion-btn" 
                                 data-motion-id="{{ motion.id }}" 
                                 data-motion-title="{{ motion.title }}"
                                 data-motion-type="{{ motion.type }}"
                                 data-motion-status="{{ motion.status }}"
-                                data-motion-has-votes="{{ 'true' if motion.id in voted_motion_ids else 'false' }}"
                                 data-motion-winners="{{ motion.num_winners or '' }}"
                                 data-motion-threshold="{{ motion.approved_threshold_pct if motion.approved_threshold_pct is not none else '' }}"
                                 data-motion-approval-threshold-type="{{ motion.approval_threshold_type or '' }}"
@@ -351,6 +364,7 @@
                                 title="Edit Motion">    
                           <i class="bi bi-pencil"></i>
                         </button>
+                        {% endif %}
                         <button type="button" 
                                 class="btn btn-sm btn-outline-danger delete-motion-btn" 
                                 data-motion-id="{{ motion.id }}" 
@@ -468,7 +482,67 @@
   {% if meeting.motions %}
     {% for motion in meeting.motions %}
       <!-- Update Motion Status Modal -->
-      <div class="modal fade" id="statusModal{{ motion.id }}" tabindex="-1">
+      <div class="modal fade" id="statusModal{{ motion.id }}" tabindex="-1" aria-labelledby="statusModalLabel{{ motion.id }}">
+        {% if motion.status == 'DRAFT' %}
+        {# Opening is final, so show the host exactly what will be locked. #}
+        {% if motion.type == 'YES_NO' %}
+          {% set pass_mark = motion.approved_threshold_pct if motion.approved_threshold_pct is not none else 50 %}
+          {% set rule = ('Threshold', '%g%% of Yes and No votes'|format(pass_mark)) %}
+        {% elif motion.type == 'PREFERENCE' %}
+          {% set rule = ('Winners', motion.num_winners or 1) %}
+        {% elif motion.type == 'SCORE' %}
+          {% set rule = ('Max score', motion.score_max or 10) %}
+        {% elif motion.type == 'CUMULATIVE' %}
+          {% set rule = ('Budget points', motion.budget_points or 'Not set') %}
+        {% elif motion.type == 'APPROVAL' %}
+          {% set unit = '% of eligible voters' if motion.approval_percentage_basis == 'eligible_voters' else '% of ballots cast' %}
+          {% set rule = ('Threshold', '%g'|format(motion.approval_threshold_value or 0) ~ (unit if motion.approval_threshold_type == 'percentage' else ' approvals')) %}
+        {% else %}
+          {% set rule = none %}
+        {% endif %}
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+          <div class="modal-content border-0 shadow">
+            <div class="modal-header border-0">
+              <h5 class="modal-title" id="statusModalLabel{{ motion.id }}">
+                <i class="bi bi-exclamation-triangle text-warning me-2"></i>Open this motion for voting?
+              </h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <p>
+                Once it's open, it <strong>can't be edited or moved back to Draft</strong>,
+                even if nobody has voted. Please check it first:
+              </p>
+              <dl class="row bg-light border rounded-3 small pt-3 pb-2 mx-0 mb-0">
+                <dt class="col-4">Title</dt>
+                <dd class="col-8 text-break">{{ motion.title }}</dd>
+                <dt class="col-4">Type</dt>
+                <dd class="col-8">{{ motion.type }}</dd>
+                {% if motion.type != 'YES_NO' %}
+                  <dt class="col-4">Candidates</dt>
+                  <dd class="col-8 text-break">
+                    {% for option in motion.options %}
+                      <div>{{ option.text }}</div>
+                    {% else %}
+                      <span class="text-danger">None yet</span>
+                    {% endfor %}
+                  </dd>
+                {% endif %}
+                {% if rule %}
+                  <dt class="col-4">{{ rule[0] }}</dt>
+                  <dd class="col-8">{{ rule[1] }}</dd>
+                {% endif %}
+              </dl>
+            </div>
+            <div class="modal-footer border-0">
+              <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+              <form action="{{ url_for('update_motion_status', motion_id=motion.id) }}" method="POST">
+                <button type="submit" name="status" value="OPEN" class="btn btn-primary">Open for voting</button>
+              </form>
+            </div>
+          </div>
+        </div>
+        {% else %}
         <div class="modal-dialog modal-sm modal-dialog-centered">
             <div class="modal-content border-0 shadow" style="border-radius: 15px;">
 
@@ -483,7 +557,6 @@
                         <p class="small text-muted mb-4">Current: <b>{{ motion.status }}</b></p>
 
                         <select name="status" class="form-select bg-light border-0 py-2 mb-3">
-                            <option value="DRAFT" {% if motion.status == 'DRAFT' %}selected{% endif %}>Draft</option>
                             <option value="OPEN" {% if motion.status == 'OPEN' %}selected{% endif %}>Open</option>
                             <option value="CLOSED" {% if motion.status == 'CLOSED' %}selected{% endif %}>Closed</option>
                         </select>
@@ -493,6 +566,7 @@
                 </form>
             </div>
         </div>
+        {% endif %}
       </div>
     {% endfor %}
   {% endif %}
@@ -809,11 +883,7 @@
         </div>
         <form id="editMotionForm" method="POST">
           <div class="modal-body p-3 p-md-4">
-            <p class="border rounded-3 bg-light small p-3 d-none" id="editMotionLockedNote">
-              <i class="bi bi-lock me-1"></i>
-              Voting has started, so the type, candidates, max score and budget are locked
-              to protect the votes already cast. To change them, add a new motion instead.
-            </p>
+            <div class="alert alert-danger d-none" id="editMotionError"></div>
 
             <div class="mb-3">
               <label for="editMotionTitle" class="form-label">Motion Title</label>
@@ -1372,9 +1442,6 @@
       const editScoreMaxInput = document.getElementById("editMotionScoreMax");
       const editBudgetPointsGroup = document.getElementById("editBudgetPointsGroup");
       const editBudgetPointsInput = document.getElementById("editMotionBudgetPoints");
-      const editLockedNote = document.getElementById("editMotionLockedNote");
-      // True once somebody has voted: changing the ballot would invalidate their vote.
-      let editBallotLocked = false;
 
       const deleteMotionModal = new bootstrap.Modal(document.getElementById('deleteMotionModal'));
       let currentMotionId = null;
@@ -1385,9 +1452,8 @@
 
         editCandidatesGroup.style.display = needsCandidates ? "block" : "none";
         
-        editTypeSelect.disabled = editBallotLocked;
-        editOptionsText.disabled = !needsCandidates || editBallotLocked;
-        editOptionsText.classList.toggle("bg-light", editOptionsText.disabled);
+        editOptionsText.disabled = !needsCandidates;
+        editOptionsText.classList.toggle("bg-light", !needsCandidates);
         editWinnersGroup.style.display = (t === "PREFERENCE") ? "block" : "none";
         editThresholdGroup.style.display = (t === "YES_NO") ? "block" : "none";
         editThresholdInput.disabled = t !== "YES_NO";
@@ -1400,9 +1466,9 @@
         editApprovalThresholdValue.step = approvalUsesPercentage ? "0.1" : "1";
         editApprovalThresholdValue.max = approvalUsesPercentage ? "100" : "";
         editScoreMaxGroup.style.display = (t === "SCORE") ? "block" : "none";
-        editScoreMaxInput.disabled = t !== "SCORE" || editBallotLocked;
+        editScoreMaxInput.disabled = t !== "SCORE";
         editBudgetPointsGroup.style.display = (t === "CUMULATIVE") ? "block" : "none";
-        editBudgetPointsInput.disabled = t !== "CUMULATIVE" || editBallotLocked;
+        editBudgetPointsInput.disabled = t !== "CUMULATIVE";
 
         if (t !== "YES_NO") {
           editThresholdInput.value = "";
@@ -1448,8 +1514,6 @@
           editApprovalBasis.value = btn.dataset.motionApprovalBasis || "ballots_cast";
           editScoreMaxInput.value = btn.dataset.motionScoreMax || "10";
           editBudgetPointsInput.value = btn.dataset.motionBudget || "10";
-          editBallotLocked = btn.dataset.motionHasVotes === "true";
-          editLockedNote.classList.toggle("d-none", !editBallotLocked);
           
           updateEditVisibility();
           editMotionModal.show();
@@ -1480,6 +1544,13 @@
           } catch (err) { /* ignore parse errors */ }
           showFlashModal("danger", message);
         } catch (err) { console.error(err); }
+      });
+
+      // Explain why an opened motion cannot be edited
+      document.querySelectorAll('.locked-motion-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          showFlashModal("info", {{ motion_locked_message|tojson }});
+        });
       });
 
       // Open Delete Motion Modal

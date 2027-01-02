@@ -20,7 +20,7 @@ from app.models import (
 from app.models.meeting import DEFAULT_MEMBER_ID_LABEL
 from app.routes.admin_common import ensure_meeting_owner, validate_meeting_schedule
 from app.services.security import generate_join_token
-from app.services.voting.ballots import motion_ids_with_votes
+from app.services.voting.ballots import MOTION_LOCKED_MESSAGE, locked_motion_ids
 
 
 def _normalize_member_id_label(raw_label):
@@ -138,9 +138,8 @@ def register_admin_meeting_routes(app):
         return render_template(
             "admin/meeting_detail.html",
             meeting=meeting,
-            voted_motion_ids=motion_ids_with_votes(
-                db.session, [motion.id for motion in meeting.motions]
-            ),
+            locked_motion_ids=locked_motion_ids(db.session, meeting.motions),
+            motion_locked_message=MOTION_LOCKED_MESSAGE,
         )
 
     @app.route("/admin/meetings/<int:meeting_id>/join-token", methods=["POST"])

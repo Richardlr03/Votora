@@ -25,7 +25,7 @@ Votora is a Flask web app for running votes in meetings. A host creates a meetin
   | Score | Voters score each option up to a set maximum. The highest total wins, and ties go to whoever has more votes at the highest score. |
   | Cumulative | Voters share out a budget of points across options. The highest total wins, with the same tie-break by level. |
   | Approval | Voters approve any number of options or choose "none of the above". Options are elected by meeting an absolute or percentage threshold. |
-- **Motion lifecycle:** `DRAFT` → `OPEN` → `CLOSED`. Voters can only vote on open motions.
+- **Motion lifecycle:** `DRAFT` → `OPEN` → `CLOSED`. Voters can only vote on open motions. Opening a motion is final: it can be closed and reopened, but never edited again.
 - **Results and audit:** a results page per meeting with tallies, and a page with each individual vote for checking.
 - **One ballot per voter:** database unique constraints stop duplicate ballots. Single-choice votes use "last write wins".
 - **Host accounts:** sign up, log in with a username or email, and reset a forgotten password by email (signed token, valid for 30 minutes).

@@ -395,7 +395,13 @@ def register_public_routes(app):
         meeting = voter.meeting
         if not meeting or meeting.status != "active":
             return render_template("voter/vote_motion.html", invalid=True, voter=None, meeting=None, motion=None, simple_vote=None, preference_ranks=None, score_values=None)
-        motion = Motion.query.filter_by(id=motion_id, meeting_id=meeting.id).first_or_404()
+        motion = Motion.query.filter_by(id=motion_id, meeting_id=meeting.id).first()
+        if motion is None:
+            message = "This motion is no longer available."
+            if request.method == "POST":
+                message += " Your vote was not saved."
+            flash(message, "danger")
+            return redirect(url_for("voter_dashboard", code=code))
 
         if request.method == "POST":
             try:

@@ -32,6 +32,11 @@ DEFAULT_SCORE_MAX = 10
 MAX_SAVE_ATTEMPTS = 5
 MYSQL_DEADLOCK = 1213
 
+MOTION_LOCKED_MESSAGE = (
+    "This motion has been opened for voting, so it can no longer be edited. "
+    "If something is wrong, close it and add a new motion."
+)
+
 # Every table that can hold part of a ballot.
 BALLOT_MODELS = (
     YesNoVote,
@@ -101,6 +106,17 @@ def motion_ids_with_votes(session, motion_ids):
         )
     )
     return set(session.scalars(voted))
+
+
+def locked_motion_ids(session, motions):
+    """Return which of these motions can no longer be edited.
+
+    Opening a motion locks it for good. A draft with votes is locked too: some motions
+    were moved back to Draft before opening became final.
+    """
+    opened = {motion.id for motion in motions if motion.status != "DRAFT"}
+    drafts = {motion.id for motion in motions if motion.status == "DRAFT"}
+    return opened | motion_ids_with_votes(session, drafts)
 
 
 def submit_ballot(session, voter_id, motion_id, form):

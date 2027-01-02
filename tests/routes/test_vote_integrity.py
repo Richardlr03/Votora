@@ -56,7 +56,9 @@ class Browser:
                 session["_fresh"] = True
 
     def get(self, url):
-        return self._read(Context().run(self._client.get, url))
+        return self._read(
+            Context().run(self._client.get, url, follow_redirects=True)
+        )
 
     def post(self, url, form):
         return self._read(
@@ -81,9 +83,9 @@ def host(app, admin_user):
 
 @pytest.fixture()
 def make_motion(db_session, admin_user):
-    """Create an open motion of the given type, with one voter."""
+    """Create a motion of the given type, with one voter."""
 
-    def create(motion_type):
+    def create(motion_type, status="OPEN"):
         meeting = Meeting(title="Annual General Meeting", admin_id=admin_user.id)
         db_session.add(meeting)
         db_session.flush()
@@ -91,7 +93,7 @@ def make_motion(db_session, admin_user):
             meeting_id=meeting.id,
             title="Presidnet",
             type=motion_type,
-            status="OPEN",
+            status=status,
             num_winners=1 if motion_type == "PREFERENCE" else None,
             score_max=10 if motion_type == "SCORE" else None,
             budget_points=10 if motion_type == "CUMULATIVE" else None,
@@ -188,6 +190,23 @@ def saved_motion(db_session):
     return read
 
 
+@pytest.fixture()
+def motion_details(saved_motion):
+    """Everything that an edit could change."""
+
+    def read(motion):
+        saved = saved_motion(motion)
+        details = {
+            column.key: getattr(saved, column.key)
+            for column in Motion.__table__.columns
+            if column.key != "status"
+        }
+        details["options"] = [(option.id, option.text) for option in saved.options]
+        return details
+
+    return read
+
+
 def count_saved_rows():
     return sum(model.query.count() for model in ballots.BALLOT_MODELS)
 
@@ -218,8 +237,19 @@ def edit(browser, motion, **changes):
         }.get(motion.type, {})
     )
     form.update(changes)
-    form = {name: value for name, value in form.items() if value is not None}
     return browser.post(f"/admin/motion/{motion.id}/update", form)
+
+
+def set_status(browser, motion, status):
+    return browser.post(f"/update_motion_status/{motion.id}", {"status": status})
+
+
+def dialog_text(page, dialog_id):
+    """The words that somebody sees in a dialog."""
+    dialog = re.search(
+        rf'<div class="modal fade" id="{dialog_id}".*?</form>', page, re.DOTALL
+    ).group()
+    return " ".join(re.sub(r"<[^>]+>", " ", dialog).split())
 
 
 # --- Voting ---------------------------------------------------------------------------
@@ -351,98 +381,50 @@ def test_error_that_will_not_go_away_is_not_retried(voter, make_motion, fail_com
     assert count_saved_rows() == 0
 
 
-# --- Editing a motion -----------------------------------------------------------------
+# --- Editing and opening a motion -----------------------------------------------------
 
 
 @pytest.mark.parametrize("motion_type", ALL_TYPES)
-def test_title_edit_keeps_votes_and_open_ballot_pages(
-    motion_type, voter, host, make_motion, saved_votes, saved_motion
+def test_opened_motion_can_never_be_edited(
+    motion_type, voter, host, make_motion, saved_votes, motion_details
 ):
     motion = make_motion(motion_type)
-    opened_before_edit = open_ballot_page(voter, motion)
+    original = motion_details(motion)
+    new_type = "FPTP" if motion_type == "SCORE" else "SCORE"
+
+    def assert_locked():
+        for changes in ({}, {"type": new_type, "options": "Cara\r\nDan"}):
+            response = edit(host, motion, **changes)
+            assert response.status_code == 409
+            assert "can no longer be edited" in response.get_json()["error"]
+        assert motion_details(motion) == original
+
+    assert_locked()  # open, and nobody has voted
     voter.post(motion.vote_url, fill_in(motion))
-
-    assert edit(host, motion).status_code == 200
-
-    assert saved_motion(motion).title == "President"
+    assert_locked()
+    set_status(host, motion, "CLOSED")
+    assert_locked()
     assert saved_votes(motion) == expected_votes(motion)
-    assert "Voted" in voter.get(motion.dashboard_url).page
-
-    form = {**opened_before_edit, **fill_in(motion, favourite=1)}
-    assert RECORDED in voter.post(motion.vote_url, form).page
-    assert saved_votes(motion) == expected_votes(motion, favourite=1)
 
 
 @pytest.mark.parametrize("motion_type", ALL_TYPES)
-def test_ballot_cannot_be_changed_once_someone_has_voted(
-    motion_type, voter, host, make_motion, saved_votes, saved_motion
+def test_draft_can_be_edited_until_it_is_opened(
+    motion_type, host, make_motion, saved_motion
 ):
-    motion = make_motion(motion_type)
-    voter.post(motion.vote_url, fill_in(motion))
+    motion = make_motion(motion_type, status="DRAFT")
 
-    other_type = "FPTP" if motion_type == "YES_NO" else "YES_NO"
-    attempts = [{"type": other_type, "options": "Yes\r\nNo\r\nAbstain"}]
-    if motion_type != "YES_NO":
-        attempts.append({"options": "Alice\r\nBobby"})
-        attempts.append({"options": "Alice\r\nBob\r\nCara"})
-    if motion_type == "SCORE":
-        attempts.append({"score_max": "5"})
-    if motion_type == "CUMULATIVE":
-        attempts.append({"budget_points": "20"})
-
-    for changes in attempts:
-        response = edit(host, motion, **changes)
-        assert response.status_code == 409, changes
-        assert "Voting has started" in response.get_json()["error"]
-
-    assert saved_votes(motion) == expected_votes(motion)
-    unchanged = saved_motion(motion)
-    assert (unchanged.title, unchanged.type) == ("Presidnet", motion_type)
-    assert [option.text for option in unchanged.options] == motion.option_names
-
-
-@pytest.mark.parametrize("motion_type", ALL_TYPES)
-def test_locked_dialog_can_still_save_the_title(
-    motion_type, voter, host, make_motion, saved_votes, saved_motion
-):
-    motion = make_motion(motion_type)
-    voter.post(motion.vote_url, fill_in(motion))
-
-    # Browsers leave out the fields that the dialog has disabled.
-    response = edit(
-        host, motion, type=None, options=None, score_max=None, budget_points=None
-    )
-
-    assert response.status_code == 200
+    assert edit(host, motion, title="President").status_code == 200
     edited = saved_motion(motion)
     assert (edited.title, edited.type) == ("President", motion_type)
-    assert edited.score_max == (10 if motion_type == "SCORE" else None)
-    assert edited.budget_points == (10 if motion_type == "CUMULATIVE" else None)
-    assert saved_votes(motion) == expected_votes(motion)
+    assert [option.text for option in edited.options] == motion.option_names
+
+    set_status(host, motion, "OPEN")
+    assert edit(host, motion, title="Treasurer").status_code == 409
+    assert saved_motion(motion).title == "President"
 
 
-@pytest.mark.parametrize(
-    "motion_type, column, value",
-    [
-        ("YES_NO", "approved_threshold_pct", 75),
-        ("PREFERENCE", "num_winners", 2),
-        ("APPROVAL", "approval_threshold_value", 60),
-    ],
-)
-def test_counting_rules_can_change_without_losing_votes(
-    motion_type, column, value, voter, host, make_motion, saved_votes, saved_motion
-):
-    motion = make_motion(motion_type)
-    voter.post(motion.vote_url, fill_in(motion))
-
-    assert edit(host, motion, **{column: str(value)}).status_code == 200
-
-    assert getattr(saved_motion(motion), column) == value
-    assert saved_votes(motion) == expected_votes(motion)
-
-
-def test_ballot_can_be_changed_before_anyone_votes(host, make_motion, saved_motion):
-    motion = make_motion("FPTP")
+def test_draft_can_change_type_and_candidates(host, make_motion, saved_motion):
+    motion = make_motion("FPTP", status="DRAFT")
 
     response = edit(
         host, motion, type="SCORE", options="Alice\r\n\r\n Cara ", score_max="5"
@@ -454,13 +436,106 @@ def test_ballot_can_be_changed_before_anyone_votes(host, make_motion, saved_moti
     assert [option.text for option in edited.options] == ["Alice", "Cara"]
 
 
+def test_draft_with_votes_is_locked(
+    voter, host, db_session, make_motion, saved_votes
+):
+    """Motions could be moved back to Draft before opening became final."""
+    motion = make_motion("FPTP")
+    voter.post(motion.vote_url, fill_in(motion))
+    db_session.get(Motion, motion.id).status = "DRAFT"
+    db_session.commit()
+
+    assert edit(host, motion).status_code == 409
+    assert saved_votes(motion) == expected_votes(motion)
+
+
+def test_opened_motion_never_goes_back_to_draft(
+    voter, host, make_motion, saved_motion, saved_votes
+):
+    motion = make_motion("FPTP")
+    voter.post(motion.vote_url, fill_in(motion))
+
+    for requested, expected in [
+        ("DRAFT", "OPEN"),
+        ("CLOSED", "CLOSED"),
+        ("DRAFT", "CLOSED"),
+        ("OPEN", "OPEN"),
+    ]:
+        set_status(host, motion, requested)
+        assert saved_motion(motion).status == expected
+
+    assert saved_votes(motion) == expected_votes(motion)
+
+
+def test_draft_changes_status_only_by_being_opened(host, make_motion, saved_motion):
+    motion = make_motion("FPTP", status="DRAFT")
+
+    set_status(host, motion, "CLOSED")  # would lock it without a warning
+    assert saved_motion(motion).status == "DRAFT"
+    edit(host, motion, status="OPEN")
+    assert saved_motion(motion).status == "DRAFT"
+
+    set_status(host, motion, "OPEN")
+    assert saved_motion(motion).status == "OPEN"
+
+
+def test_motion_without_candidates_cannot_be_opened(host, make_motion, saved_motion):
+    motion = make_motion("FPTP", status="DRAFT")
+    assert edit(host, motion, options="").status_code == 200
+    host.get(motion.meeting_url)  # the dialog reloads the page, showing "Motion updated"
+
+    page = set_status(host, motion, "OPEN").page
+
+    assert "Add candidates before opening this motion." in page
+    assert saved_motion(motion).status == "DRAFT"
+
+
+@pytest.mark.parametrize(
+    "motion_type, rule",
+    [
+        ("YES_NO", "Threshold 50% of Yes and No votes"),
+        ("FPTP", ""),
+        ("PREFERENCE", "Winners 1"),
+        ("SCORE", "Max score 10"),
+        ("CUMULATIVE", "Budget points 10"),
+        ("APPROVAL", "Threshold 50% of ballots cast"),
+    ],
+)
+def test_host_is_shown_what_will_be_locked_before_opening(
+    motion_type, rule, host, make_motion
+):
+    motion = make_motion(motion_type, status="DRAFT")
+    edit(host, motion)  # fills in the counting rules, as the dialog would
+
+    page = host.get(motion.meeting_url).page
+    warning = dialog_text(page, f"statusModal{motion.id}")
+    assert "Open this motion for voting?" in warning
+    assert "can't be edited or moved back to Draft" in warning
+    assert f"Title President Type {motion_type}" in warning
+    if motion_type != "YES_NO":
+        assert "Candidates Alice Bob" in warning
+    assert rule in warning
+    assert page.count('edit-motion-btn"') == 2  # phone and desktop buttons
+    assert 'locked-motion-btn"' not in page
+
+    page = set_status(host, motion, "OPEN").page
+    assert "Open this motion for voting?" not in page
+    assert dialog_text(page, f"statusModal{motion.id}").endswith("Open Closed Update")
+    assert page.count('locked-motion-btn"') == 2
+    assert 'edit-motion-btn"' not in page
+
+
+# --- Ballot pages left open while the host makes changes ------------------------------
+
+
 @pytest.mark.parametrize("motion_type", ALL_TYPES[1:])
 def test_ballot_page_opened_before_a_candidate_change_is_rejected(
     motion_type, voter, host, make_motion
 ):
-    motion = make_motion(motion_type)
+    motion = make_motion(motion_type, status="DRAFT")
     opened_before_edit = open_ballot_page(voter, motion)
     assert edit(host, motion, options="Alice\r\nBobby").status_code == 200
+    set_status(host, motion, "OPEN")
 
     # Blank forms matter too: they would count as a vote for nobody.
     for choices in (fill_in(motion), {}):
@@ -475,9 +550,10 @@ def test_ballot_page_opened_before_a_candidate_change_is_rejected(
 
 
 def test_ballot_page_opened_before_a_type_change_is_rejected(voter, host, make_motion):
-    motion = make_motion("FPTP")
+    motion = make_motion("FPTP", status="DRAFT")
     opened_before_edit = open_ballot_page(voter, motion)
     assert edit(host, motion, type="PREFERENCE").status_code == 200
+    set_status(host, motion, "OPEN")
 
     # Without the version check, this would be saved as a blank preference ballot.
     page = voter.post(motion.vote_url, {**opened_before_edit, **fill_in(motion)}).page
@@ -486,12 +562,16 @@ def test_ballot_page_opened_before_a_type_change_is_rejected(voter, host, make_m
     assert count_saved_rows() == 0
 
 
-def test_edit_dialog_is_locked_only_for_motions_with_votes(voter, host, make_motion):
+def test_vote_on_a_deleted_motion_is_not_reported_as_recorded(
+    voter, host, make_motion
+):
     motion = make_motion("FPTP")
-    assert 'data-motion-has-votes="true"' not in host.get(motion.meeting_url).page
+    assert host.post(f"/admin/motion/{motion.id}/delete", {}).status_code == 200
 
-    voter.post(motion.vote_url, fill_in(motion))
+    response = voter.post(motion.vote_url, fill_in(motion))
 
-    page = host.get(motion.meeting_url).page
-    assert page.count('data-motion-has-votes="true"') == 2  # mobile and desktop buttons
-    assert 'data-motion-has-votes="false"' not in page
+    assert response.request.path == motion.dashboard_url
+    assert "This motion is no longer available. Your vote was not saved." in response.page
+    assert RECORDED not in response.page
+    assert "This motion is no longer available." in voter.get(motion.vote_url).page
+    assert count_saved_rows() == 0

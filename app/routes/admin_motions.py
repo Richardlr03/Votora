@@ -16,12 +16,10 @@ from app.models import (
     YesNoVote,
 )
 from app.routes.admin_common import ensure_meeting_owner
-from app.services.voting.ballots import DEFAULT_SCORE_MAX, motion_ids_with_votes
+from app.services.voting.ballots import MOTION_LOCKED_MESSAGE, locked_motion_ids
 
 
 MOTION_TYPES = ("YES_NO", "FPTP", "PREFERENCE", "SCORE", "CUMULATIVE", "APPROVAL")
-YES_NO_OPTIONS = ("Yes", "No", "Abstain")
-DEFAULT_BUDGET_POINTS = 10
 
 
 def _approval_settings_from_form(form):
@@ -42,14 +40,6 @@ def _approval_settings_from_form(form):
     if threshold_type == "absolute" and (value < 0 or not value.is_integer()):
         raise ValueError("Absolute threshold must be a whole number of zero or more.")
     return threshold_type, value, percentage_basis
-
-
-def _whole_number_from_form(raw_value, default):
-    """Read a whole number of at least 1, using the default if it is missing or invalid."""
-    try:
-        return max(int(raw_value), 1)
-    except (TypeError, ValueError):
-        return default
 
 
 def _form_error(message, meeting_id=None):
@@ -162,7 +152,7 @@ def register_admin_motion_routes(app):
             db.session.flush()
 
             if motion_type == "YES_NO":
-                for option_text in YES_NO_OPTIONS:
+                for option_text in ("Yes", "No", "Abstain"):
                     db.session.add(Option(motion_id=motion.id, text=option_text))
             elif motion_type in ("FPTP", "PREFERENCE", "SCORE", "CUMULATIVE", "APPROVAL"):
                 for name in candidate_lines:
@@ -199,35 +189,23 @@ def register_admin_motion_routes(app):
         motion = Motion.query.get_or_404(motion_id)
         ensure_meeting_owner(motion.meeting)
 
-        # Hold the motion until this edit is finished. Ballots wait for it (see
-        # submit_ballot), so nobody can vote between the check for votes and the edit.
-        # The rollback starts a new transaction, so that check sees every ballot saved
-        # before the hold began.
+        # Hold the motion until this edit is saved, so that it cannot be opened between
+        # the check and the edit. The rollback starts a new transaction, so that the
+        # check sees the motion as it is now.
         db.session.rollback()
         motion = db.session.get(Motion, motion_id, with_for_update=True)
         if motion is None:
             abort(404)
+        if locked_motion_ids(db.session, [motion]):
+            return jsonify({"error": MOTION_LOCKED_MESSAGE}), 409
 
-        # The edit dialog leaves out the type, candidates, max score and budget once
-        # voting has started, so for those a missing field means "no change".
-        new_type = request.form.get("type", motion.type)
+        old_type = motion.type
+        new_type = request.form.get("type")
         if new_type not in MOTION_TYPES:
             return jsonify({"error": "Invalid motion type."}), 400
-
-        current_options = [
-            option.text for option in sorted(motion.options, key=lambda item: item.id)
-        ]
-        if new_type == "YES_NO" and motion.type != "YES_NO":
-            new_options = list(YES_NO_OPTIONS)
-        elif new_type == "YES_NO" or "options" not in request.form:
-            new_options = current_options
-        else:
-            new_options = [
-                entry.strip()
-                for entry in request.form["options"].splitlines()
-                if entry.strip()
-            ]
-        if new_type == "APPROVAL" and len(new_options) < 2:
+        raw_options = request.form.get("options", "")
+        option_names = [entry.strip() for entry in raw_options.splitlines() if entry.strip()]
+        if new_type == "APPROVAL" and len(option_names) < 2:
             return jsonify({"error": "Approval voting requires at least two candidates."}), 400
         approval_settings = (None, None, None)
         if new_type == "APPROVAL":
@@ -236,39 +214,7 @@ def register_admin_motion_routes(app):
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
 
-        score_max = None
-        if new_type == "SCORE":
-            score_max = _whole_number_from_form(
-                request.form.get("score_max", motion.score_max), DEFAULT_SCORE_MAX
-            )
-        budget_points = None
-        if new_type == "CUMULATIVE":
-            budget_points = _whole_number_from_form(
-                request.form.get("budget_points", motion.budget_points),
-                DEFAULT_BUDGET_POINTS,
-            )
-
-        changes_ballot = (
-            new_type != motion.type
-            or new_options != current_options
-            or (
-                new_type == "SCORE"
-                and score_max != (motion.score_max or DEFAULT_SCORE_MAX)
-            )
-            or (new_type == "CUMULATIVE" and budget_points != motion.budget_points)
-        )
-        if changes_ballot and motion_ids_with_votes(db.session, [motion.id]):
-            return jsonify(
-                {
-                    "error": (
-                        "Voting has started on this motion, so its type, candidates, "
-                        "max score and budget can no longer be changed. Nothing was "
-                        "saved. To change them, add a new motion instead."
-                    )
-                }
-            ), 409
-
-        motion.title = request.form.get("title", motion.title)
+        motion.title = request.form.get("title")
         motion.type = new_type
         motion.num_winners = (
             request.form.get("num_winners", type=int) or 1
@@ -290,31 +236,37 @@ def register_admin_motion_routes(app):
             motion.approval_threshold_value,
             motion.approval_percentage_basis,
         ) = approval_settings
-        motion.score_max = score_max
-        motion.budget_points = budget_points
 
-        new_status = request.form.get("status")
-        if new_status:
-            allowed_statuses = {
-                "DRAFT",
-                "PENDING",
-                "OPEN",
-                "CLOSED",
-                "APPROVED",
-                "REJECTED",
-                "PASSED",
-                "FAILED",
-            }
-            if new_status not in allowed_statuses:
-                return jsonify({"error": "Invalid status value"}), 400
-            motion.status = new_status
+        score_max_raw = (request.form.get("score_max") or "").strip()
+        if motion.type == "SCORE":
+            try:
+                parsed_score_max = int(score_max_raw) if score_max_raw else 10
+                motion.score_max = parsed_score_max if parsed_score_max >= 1 else 1
+            except ValueError:
+                motion.score_max = 10
+        else:
+            motion.score_max = None
 
-        # Leave unchanged options alone: new ones get new ids, which would make ballot
-        # pages that voters already have open stop working.
-        if new_options != current_options:
-            Option.query.filter_by(motion_id=motion.id).delete()
-            for option_text in new_options:
-                db.session.add(Option(text=option_text, motion_id=motion.id))
+        budget_raw = (request.form.get("budget_points") or "").strip()
+        if motion.type == "CUMULATIVE":
+            try:
+                parsed_budget = int(budget_raw) if budget_raw else 10
+                motion.budget_points = parsed_budget if parsed_budget >= 1 else 1
+            except ValueError:
+                motion.budget_points = 10
+        else:
+            motion.budget_points = None
+
+        candidate_types = {"FPTP", "PREFERENCE", "SCORE", "CUMULATIVE", "APPROVAL"}
+        if motion.type in candidate_types or old_type != motion.type:
+            Option.query.filter_by(motion_id=motion.id).delete(synchronize_session=False)
+
+            if motion.type == "YES_NO":
+                for option_text in ("Yes", "No", "Abstain"):
+                    db.session.add(Option(text=option_text, motion_id=motion.id))
+            else:
+                for name in option_names:
+                    db.session.add(Option(text=name, motion_id=motion.id))
 
         try:
             db.session.commit()
@@ -370,13 +322,19 @@ def register_admin_motion_routes(app):
         motion = Motion.query.get_or_404(motion_id)
         ensure_meeting_owner(motion.meeting)
         new_status = request.form.get("status", "").upper()
-        allowed_statuses = {"DRAFT", "OPEN", "CLOSED"}
+        # Opening is final: an opened motion can be closed and reopened, but never goes
+        # back to Draft, where it could be edited.
+        allowed_statuses = (
+            {"DRAFT", "OPEN"} if motion.status == "DRAFT" else {"OPEN", "CLOSED"}
+        )
 
-        if new_status in allowed_statuses:
+        if new_status not in allowed_statuses:
+            flash("Invalid status selection.", "danger")
+        elif new_status == "OPEN" and not motion.options:
+            flash("Add candidates before opening this motion.", "danger")
+        else:
             motion.status = new_status
             db.session.commit()
             flash(f"Status updated to {new_status}", "success")
-        else:
-            flash("Invalid status selection.", "danger")
 
         return redirect(url_for("meeting_detail", meeting_id=motion.meeting_id))
