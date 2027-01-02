@@ -29,4 +29,5 @@ jobs:
           # Signatures are committed to this branch. It must exist and must NOT be protected.
           branch: "cla-signatures"
           # Accounts that don't need to sign. Add the maintainer's own GitHub login(s) here.
-          allowlist: "Richardlr03,bot*,dependabot[bot]"
+          # web-flow is GitHub's own account that commits merges made on github.com.
+          allowlist: "Richardlr03,web-flow,bot*,dependabot[bot]"
